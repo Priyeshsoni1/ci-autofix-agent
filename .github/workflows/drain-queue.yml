@@ -1,0 +1,28 @@
+# Free "background worker" for the Vercel deployment: every 10 minutes GitHub
+# calls the drain endpoint, which advances any queued incidents (e.g. ones
+# created by the GitHub webhook while nobody had the dashboard open).
+# Configure repository secrets APP_URL and WORKER_TOKEN to enable it.
+name: drain-queue
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  drain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - name: Advance queued incidents
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          WORKER_TOKEN: ${{ secrets.WORKER_TOKEN }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$WORKER_TOKEN" ]; then
+            echo "APP_URL / WORKER_TOKEN secrets not set - skipping"; exit 0
+          fi
+          curl -fsS -X POST "$APP_URL/api/worker/drain" \
+            -H "Authorization: Bearer $WORKER_TOKEN" --max-time 320

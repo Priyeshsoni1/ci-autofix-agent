@@ -1,0 +1,10 @@
+.git
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+backend/tests
+backend/*.db
+backend/evals/reports/*.db
+.env
+.env.*
+!.env.example

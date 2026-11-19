@@ -1,0 +1,91 @@
+# Fully local, reproducible development stack - zero paid services.
+#   docker compose up --build
+# Dashboard: http://localhost:5173   API docs: http://localhost:8000/api/docs
+name: ci-autofix-agent
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: autofix
+      POSTGRES_PASSWORD: autofix
+      POSTGRES_DB: autofix
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U autofix"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+
+  # Upstash-compatible REST API in front of Redis, so local dev uses the
+  # exact same queue code path as the Vercel deployment.
+  redis-rest:
+    image: hiett/serverless-redis-http:latest
+    environment:
+      SRH_MODE: env
+      SRH_TOKEN: local-dev-token
+      SRH_CONNECTION_STRING: redis://redis:6379
+    depends_on: [redis]
+    ports: ["8079:80"]
+
+  # Isolated Docker daemon used ONLY for sandboxed test runs.
+  sandbox-daemon:
+    image: docker:27-dind
+    privileged: true
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    command: ["--host=tcp://0.0.0.0:2375"]
+    volumes: [sandbox-data:/var/lib/docker]
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment: &backend-env
+      DATABASE_URL: postgresql://autofix:autofix@postgres:5432/autofix
+      UPSTASH_REDIS_REST_URL: http://redis-rest:80
+      UPSTASH_REDIS_REST_TOKEN: local-dev-token
+      DOCKER_HOST: tcp://sandbox-daemon:2375
+      CORS_ORIGINS: http://localhost:5173
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    volumes: ["./backend:/srv/backend"]
+    ports: ["8000:8000"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis-rest: {condition: service_started}
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment: *backend-env
+    command: ["python", "-m", "app.worker"]
+    volumes: ["./backend:/srv/backend"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis-rest: {condition: service_started}
+      sandbox-daemon: {condition: service_started}
+
+  frontend:
+    image: node:22-alpine
+    working_dir: /app
+    command: sh -c "npm ci && npm run dev -- --host 0.0.0.0"
+    environment:
+      VITE_PROXY_TARGET: http://backend:8000
+    volumes: ["./frontend:/app", "frontend-node-modules:/app/node_modules"]
+    ports: ["5173:5173"]
+    depends_on: [backend]
+
+volumes:
+  pgdata:
+  sandbox-data:
+  frontend-node-modules:

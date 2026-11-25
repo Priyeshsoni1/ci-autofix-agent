@@ -422,7 +422,7 @@ export default function IncidentPage() {
       <div className="split">
         <Panel
           title="Event log"
-          subtitle={`${inc.llm_calls} model calls · ${inc.tool_calls} tool calls · ${compact(inc.input_tokens + inc.output_tokens)} tokens · ${inc.agent_time_ms ? duration(inc.agent_time_ms) : "in progress"}`}
+          subtitle={`${inc.llm_calls} model calls · ${inc.tool_calls} tool calls · ${compact(inc.input_tokens + inc.output_tokens)} tokens · ${inc.agent_time_ms ? duration(inc.agent_time_ms) : ACTIVE.has(inc.status) ? "in progress" : "stopped"}`}
         >
           <Timeline events={events} />
         </Panel>

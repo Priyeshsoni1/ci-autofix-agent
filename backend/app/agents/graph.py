@@ -14,6 +14,10 @@ from app.agents.nodes import Services, make_nodes
 from app.agents.state import AutoFixState
 
 
+def _after_parse(state: AutoFixState) -> str:
+    return "finalize" if state.get("outcome") == "insufficient_logs" else "planner"
+
+
 def _after_patcher(state: AutoFixState) -> str:
     return "sandbox" if state.get("patch") else "record_failure"
 
@@ -52,7 +56,7 @@ def build_graph(services: Services, checkpointer=None):
     for name, fn in nodes.items():
         g.add_node(name, fn)
     g.add_edge(START, "parse_logs")
-    g.add_edge("parse_logs", "planner")
+    g.add_conditional_edges("parse_logs", _after_parse, ["planner", "finalize"])
     g.add_edge("planner", "investigator")
     g.add_edge("investigator", "patcher")
     g.add_conditional_edges("patcher", _after_patcher, ["sandbox", "record_failure"])

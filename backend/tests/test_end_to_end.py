@@ -188,3 +188,15 @@ async def test_repeated_tool_calls_are_not_executed_twice(client, calc_repo, cal
         await run_slice(inc_id, local_repo_path=str(calc_repo))
         events = (await client.get(f"/api/incidents/{inc_id}/events", headers=H)).json()
         assert sum(e["name"] == "repository.repo_list_files" for e in events) == 1
+
+
+async def test_link_only_deployment_log_stops_without_guessing(client, fake_llm, calc_repo):
+    vercel_log = ("All checks have failed\n1 failing check\nVercel - Deployment has failed - run this Vercel CLI "
+                  "command: npx vercel inspect dpl_abc123 --logs")
+    async with client:
+        inc_id = (await client.post("/api/incidents", json={"logs": vercel_log}, headers=H)).json()["id"]
+        result = await run_slice(inc_id, local_repo_path=str(calc_repo))
+        assert result["status"] == "failed"
+        inc = (await client.get(f"/api/incidents/{inc_id}", headers=H)).json()
+        assert "Vercel" in inc["error"] and inc["root_cause"] is None and inc["patch"] is None
+        assert inc["llm_calls"] == 0  # no tokens spent guessing

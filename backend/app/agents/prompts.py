@@ -81,6 +81,8 @@ Write the smallest correct code change that fixes the root cause. Rules:
 - To create a new file use an empty `search` and put the whole file in `replace`.
 - Do not weaken, skip or delete tests to make them pass. Only edit tests if they are clearly wrong.
 - Do not touch CI configuration, lockfiles, secrets or unrelated code. No drive-by refactors.
+- If the root cause is configuration outside the repository (missing secrets or environment variables in a hosting
+  or CI dashboard), say so in `explanation`, set risk to "high", and do not invent placeholder files as a "fix".
 {SAFETY}"""
 
 PATCHER_SCHEMA = {
@@ -100,7 +102,9 @@ You review a proposed patch together with the sandbox test results. Decide:
 - "approve": the patch fixes the root cause, tests pass, and it is minimal and safe to show a human for merge.
 - "retry": the patch is wrong, incomplete, papers over the symptom, weakens tests, or tests failed; explain what
   the next attempt must do differently.
-- "reject": the incident cannot be fixed by a code change (e.g. infrastructure outage, missing secret, flaky runner).
+- "reject": the incident cannot be fixed by a code change (e.g. infrastructure outage, missing secret or environment
+  variable that must be set in a hosting/CI dashboard, flaky runner). A patch that only adds documentation or
+  placeholder files (such as .env.example) does not fix such a failure: reject it.
 Be skeptical: a passing test suite is necessary but not sufficient. Check the change actually addresses the root cause.
 {SAFETY}"""
 

@@ -103,6 +103,24 @@ def _tool_ctx(state: AutoFixState, repo: LocalRepo | None, sandbox=None) -> Tool
     )
 
 
+_HOSTED_DEPLOY = (("vercel", "Vercel"), ("netlify", "Netlify"), ("render.com", "Render"), ("railway", "Railway"))
+
+
+def insufficient_log_reason(logs: str, parsed: dict[str, Any]) -> str | None:
+    """Return a human message when the log is too thin to investigate, else None."""
+    has_signal = parsed.get("exceptions") or parsed.get("failing_tests") or parsed.get("frames")
+    if has_signal or len(logs.strip()) >= 600:
+        return None
+    low = logs.lower()
+    for needle, name in _HOSTED_DEPLOY:
+        if needle in low:
+            return (f"This log only says that a {name} deployment failed; the actual build error lives on {name}, "
+                    f"not in this log. Open the deployment on {name}, copy its build log, and report a new incident "
+                    "with that log (and the repository) so the agent can see the real error.")
+    return ("The log contains no error messages, stack traces or failing tests, so there is nothing to investigate. "
+            "Paste the full output of the failing CI step (or use the GitHub Actions run URL) and try again.")
+
+
 # ----------------------------------------------------------------------------- nodes
 def make_nodes(svc: Services) -> dict[str, Any]:
     audit = svc.audit
@@ -128,6 +146,18 @@ def make_nodes(svc: Services) -> dict[str, Any]:
             updates["parsed"] = parsed
             await audit.event(kind="decision", name="deterministic log parse",
                               payload={k: v for k, v in parsed.items() if k != "excerpt"})
+
+            # Stop early when the log holds no actual error output (e.g. a GitHub
+            # check that only links to a Vercel/Netlify deployment). Guessing a
+            # root cause from that would only produce a confident-looking wrong fix.
+            reason = insufficient_log_reason(logs, parsed)
+            if reason:
+                await audit.event(kind="decision", name="stopped: log has no error details", status="error",
+                                  payload={"reason": reason, "log_chars": len(logs)})
+                updates.update({"outcome": "insufficient_logs", "error": reason,
+                                "log_summary": {"summary": reason, "category": "unknown", "key_errors": [],
+                                                "likely_flaky": False}})
+                return updates
 
             # Flash-Lite triage (graceful degradation if no LLM is reachable)
             try:

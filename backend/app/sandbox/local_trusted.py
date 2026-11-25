@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import os
 import shutil
+import subprocess
 import sys
 import time
 from typing import Any
@@ -35,18 +36,19 @@ class LocalTrustedSandbox:
         ws = prepare_workspace(req.repo_root, req.changed_files)
         cmd = req.test_command.replace("python ", f"{sys.executable} ", 1)
         started = time.perf_counter()
-        env = {"PATH": os.environ.get("PATH", ""), "PYTHONDONTWRITEBYTECODE": "1", "HOME": str(ws),
+        env = {**({"SYSTEMROOT": os.environ["SYSTEMROOT"]} if "SYSTEMROOT" in os.environ else {}),
+               "PATH": os.environ.get("PATH", ""), "PYTHONDONTWRITEBYTECODE": "1", "HOME": str(ws),
                "PYTHONPATH": str(ws)}
-        try:
-            proc = await asyncio.create_subprocess_shell(cmd, cwd=ws, env=env, stdout=asyncio.subprocess.PIPE,
-                                                         stderr=asyncio.subprocess.STDOUT)
+        def _blocking() -> tuple[int, str]:
             try:
-                out, _ = await asyncio.wait_for(proc.communicate(), timeout=s.sandbox_test_timeout)
-                code = proc.returncode or 0
-                text = out.decode(errors="replace")
-            except asyncio.TimeoutError:
-                proc.kill()
-                code, text = 124, "[timed out]"
+                proc = subprocess.run(cmd, shell=True, cwd=ws, env=env, stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT, timeout=s.sandbox_test_timeout)
+                return proc.returncode or 0, proc.stdout.decode(errors="replace")
+            except subprocess.TimeoutExpired:
+                return 124, "[timed out]"
+
+        try:
+            code, text = await asyncio.to_thread(_blocking)
         finally:
             shutil.rmtree(ws.parent, ignore_errors=True)
         status = "passed" if code == 0 else ("timeout" if code == 124 else "failed")

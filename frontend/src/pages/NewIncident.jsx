@@ -108,7 +108,7 @@ export default function NewIncident() {
                   onChange={(e) => e.target.files?.[0] && readFile(e.target.files[0])}
                 />
               </label>
-              or drop one onto the box. Secrets and tokens are redacted before any model sees the log.
+              or drop one onto the box. Paste the full output of the failing test or build step; a one-line status message is not enough. Secrets are redacted before any model sees the log.
             </span>
           </label>
         ) : (

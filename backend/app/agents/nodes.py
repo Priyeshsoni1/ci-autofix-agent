@@ -178,11 +178,15 @@ def make_nodes(svc: Services) -> dict[str, Any]:
             user = (f"{_incident_brief(state)}\nPlan from the Planner:\n"
                     f"Hypotheses:\n{_fmt_list(plan.get('hypotheses') or [])}\nSteps:\n{_fmt_list(plan.get('steps') or [])}\n"
                     f"Suspected files: {plan.get('suspected_files')}\n{_feedback_text(state)}\n\n"
-                    "Investigate with the tools, then call submit_root_cause.")
+                    f"Repository files (you do not need to list them again):\n"
+                    f"{repo.tree(200) if repo else '(repository not available)'}\n\n"
+                    "Read the relevant files with repo_read_file, search with repo_search_code, "
+                    "then call submit_root_cause.")
             messages: list[Message] = [Message("user", user)]
             root_cause: dict[str, Any] | None = None
             evidence_log: list[str] = []
             steps = 0
+            seen_calls: set[str] = set()
             async with MCPToolHub(_tool_ctx(state, repo), audit, servers=["repository", "logs", "github"]) as hub:
                 tools = hub.tools() + [submit]
                 nudged = False
@@ -203,6 +207,15 @@ def make_nodes(svc: Services) -> dict[str, Any]:
                             messages.append(Message("tool", "received", tool_call_id=tc.id, name=tc.name))
                             continue
                         steps += 1
+                        sig = f"{tc.name}:{json.dumps(tc.arguments, sort_keys=True)}"
+                        if sig in seen_calls:
+                            # Weaker models sometimes loop on the same call; don't waste the budget.
+                            messages.append(Message("tool", "You already made this exact call and the result has not "
+                                                    "changed. Read a specific file (repo_read_file), search "
+                                                    "(repo_search_code), or call submit_root_cause now.",
+                                                    tool_call_id=tc.id, name=tc.name))
+                            continue
+                        seen_calls.add(sig)
                         out, _ok = await hub.call(tc.name, tc.arguments)
                         evidence_log.append(f"## {tc.name}({json.dumps(tc.arguments)[:200]})\n{out[:2500]}")
                         messages.append(Message("tool", out, tool_call_id=tc.id, name=tc.name))
@@ -281,7 +294,15 @@ def make_nodes(svc: Services) -> dict[str, Any]:
     async def sandbox(state: AutoFixState) -> dict[str, Any]:
         async with audit.node("sandbox", "system"):
             repo = await _repo(state)
-            sb = await select_sandbox(is_github_incident=bool(state.get("repo")))
+            try:
+                sb = await select_sandbox(is_github_incident=bool(state.get("repo")))
+            except Exception as e:  # noqa: BLE001
+                result = {"status": "skipped", "passed": False, "backend": "unavailable",
+                          "command": state.get("test_command"),
+                          "output_tail": f"Sandbox unavailable ({type(e).__name__}: {e}). The patch was NOT executed."}
+                await audit.event(kind="decision", name="sandbox tests skipped", status="error",
+                                  payload={"reason": result["output_tail"]})
+                return {"sandbox_job": None, "test_result": result}
             job = state.get("sandbox_job")
             async with MCPToolHub(_tool_ctx(state, repo, sandbox=sb), audit, servers=["test_runner"]) as hub:
                 if not job:

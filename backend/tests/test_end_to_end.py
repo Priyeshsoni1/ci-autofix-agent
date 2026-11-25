@@ -151,3 +151,40 @@ async def test_incident_numbers_and_activity(client, fake_llm, calc_repo, calc_l
         await run_slice(a["id"], local_repo_path=str(calc_repo))
         feed = (await client.get("/api/incidents/activity?kind=llm", headers=H)).json()
         assert feed and all(e["kind"] == "llm" and e["incident_number"] == 1 for e in feed)
+
+
+async def test_sandbox_failure_does_not_crash_the_run(client, fake_llm, calc_repo, calc_log, monkeypatch):
+    import app.agents.nodes as nodes
+
+    async def broken(**_):
+        raise NotImplementedError("subprocesses unsupported on this event loop")
+
+    monkeypatch.setattr(nodes, "select_sandbox", broken)
+    async with client:
+        inc_id = (await client.post("/api/incidents", json={"logs": calc_log}, headers=H)).json()["id"]
+        result = await run_slice(inc_id, local_repo_path=str(calc_repo))
+        assert result["status"] == "awaiting_approval", result
+        inc = (await client.get(f"/api/incidents/{inc_id}", headers=H)).json()
+        assert inc["test_result"]["status"] == "skipped"
+        assert "NOT executed" in inc["test_result"]["output_tail"]
+        assert any("NOT executed" in r for r in inc["verification"]["risks"])
+
+
+async def test_repeated_tool_calls_are_not_executed_twice(client, calc_repo, calc_log):
+    from app.llm.types import ToolCall
+    from fakes import reply
+
+    def loopy(req, model):
+        if req.purpose == "investigate":
+            tools_done = [m for m in req.messages if m.role == "tool"]
+            if len(tools_done) < 3:
+                return reply(tool_calls=[ToolCall(f"c{len(tools_done)}", "repo_list_files", {"pattern": "*"})])
+        return autofix_script(req, model)
+
+    from fakes import autofix_script
+    set_router(LLMRouter(get_settings(), gemini=[FakeProvider("gemini", "gemini#1", script=loopy)], openrouter=[]))
+    async with client:
+        inc_id = (await client.post("/api/incidents", json={"logs": calc_log}, headers=H)).json()["id"]
+        await run_slice(inc_id, local_repo_path=str(calc_repo))
+        events = (await client.get(f"/api/incidents/{inc_id}/events", headers=H)).json()
+        assert sum(e["name"] == "repository.repo_list_files" for e in events) == 1

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import subprocess
 import time
 import uuid
 from typing import Any
@@ -25,21 +26,31 @@ from app.sandbox.base import SandboxRequest, SandboxResult, prepare_workspace, t
 
 
 async def _run(*args: str, timeout: float) -> tuple[int, str]:
-    proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE,
-                                                stderr=asyncio.subprocess.STDOUT)
-    try:
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-    except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
-        return 124, f"[timed out after {timeout}s]"
-    return proc.returncode or 0, out.decode("utf-8", errors="replace")
+    """Run a command in a worker thread.
+
+    ``subprocess.run`` in a thread works on every event loop. asyncio's own
+    subprocess API raises NotImplementedError on Windows when uvicorn runs with
+    ``--reload`` (it uses the selector event loop there).
+    """
+    def _blocking() -> tuple[int, str]:
+        try:
+            proc = subprocess.run(list(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return 124, f"[timed out after {timeout}s]"
+        except OSError as e:
+            return 127, f"[could not start {args[0]}: {e}]"
+        return proc.returncode or 0, proc.stdout.decode("utf-8", errors="replace")
+
+    return await asyncio.to_thread(_blocking)
 
 
 async def docker_available() -> bool:
     if not shutil.which("docker"):
         return False
-    code, _ = await _run("docker", "info", "--format", "{{.ServerVersion}}", timeout=8)
+    try:
+        code, _ = await _run("docker", "info", "--format", "{{.ServerVersion}}", timeout=8)
+    except Exception:  # noqa: BLE001
+        return False
     return code == 0
 
 

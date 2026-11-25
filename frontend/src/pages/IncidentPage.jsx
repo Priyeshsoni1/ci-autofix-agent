@@ -64,7 +64,10 @@ export default function IncidentPage() {
       setCrumb(incNo(d.number));
       if (ev.length) {
         lastEvent.current = ev[ev.length - 1].id;
-        setEvents((old) => [...old, ...ev]);
+        setEvents((old) => {
+          const seen = new Set(old.map((e) => e.id));
+          return [...old, ...ev.filter((e) => !seen.has(e.id))];
+        });
       }
       setError("");
       return d;

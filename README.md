@@ -2,6 +2,8 @@
 
 CI AutoFix Agent investigates failed CI/CD runs, finds the root cause, writes a fix, proves it in an isolated sandbox and opens a GitHub pull request **only after a human approves it**.
 
+**Live demo:** [ci-autofix-agent.vercel.app](https://ci-autofix-agent.vercel.app)
+
 **Stack:** Python 3.12 · FastAPI · LangGraph · MCP · Gemini (multi-key) + OpenRouter fallback · Neon PostgreSQL · Upstash Redis · Docker / GitHub Actions sandbox · React (JavaScript) · Vercel. **Cost:** ₹0, because every service runs on its free tier.
 
 ---
@@ -164,13 +166,6 @@ backend/evals/               50-scenario evaluation suite
 frontend/                    React (JavaScript) dashboard
 .github/workflows/           CI, AutoFix sandbox, queue drain cron
 ```
-
-## Resume summary (only after you have run the evaluation)
-
-**CI AutoFix Agent | Python, LangGraph, MCP, FastAPI, Gemini, PostgreSQL, Docker**
-- Engineered a multi-agent LangGraph + MCP system that investigates CI/CD failures, identifies root causes and generates validated code patches.
-- Built a multi-key Gemini router with circuit breakers and OpenRouter fallback, Docker/GitHub-Actions sandboxed test execution, Postgres-checkpointed serverless execution and human-in-the-loop approval.
-- Automated GitHub pull-request creation with full execution auditing; evaluated on 50 failure scenarios (*add your measured fix rate here*).
 
 ## License
 
